@@ -1,22 +1,30 @@
-Get-NetAdapter -IncludeHidden | Where-Object Status -eq Up | Format-Table Name,InterfaceDescription,ifIndex,Virtual,HardwareInterface,LinkSpeed -Auto | Out-String -Width 200 | Write-Host
+Add-Type -ReferencedAssemblies System.Net.Http,System.Net.Primitives,System.Threading,System.Threading.Thread,System.Collections,System.Net.NetworkInformation,System.Linq,System.Console,System.Runtime @"
+using System; using System.Net.Http; using System.Threading; using System.Diagnostics; using System.Net.NetworkInformation; using System.Linq;
+public static class D {
+  static long got; static volatile bool stop;
+  public static void Run(string url, int capKBps, int stepMs, int steps) {
+    got = 0; stop = false;
+    var t = new Thread(() => { try {
+      var c = new HttpClient(); var s = c.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).Result.Content.ReadAsStreamAsync().Result;
+      var b = new byte[16384]; var w = Stopwatch.StartNew(); long n = 0;
+      while (!stop) { int r = s.Read(b, 0, b.Length); if (r <= 0) break; n += r; Interlocked.Add(ref got, r);
+        if (capKBps > 0) { double ahead = n / 1024.0 / capKBps - w.Elapsed.TotalSeconds; if (ahead > 0.005) Thread.Sleep((int)(ahead * 1000)); } }
+    } catch (Exception e) { Console.WriteLine(e.Message); } });
+    t.IsBackground = true; t.Start(); Thread.Sleep(2500);
+    var nic = NetworkInterface.GetAllNetworkInterfaces().Where(x => x.OperationalStatus == OperationalStatus.Up && (x.Name.StartsWith("Ethernet"))).GroupBy(x => x.Name).Select(g => g.First()).ToArray();
+    Console.WriteLine("ms    app KB  | " + string.Join(" | ", nic.Select(x => x.Name)));
+    var sw = Stopwatch.StartNew(); long p = Interlocked.Read(ref got); var q = nic.Select(x => x.GetIPStatistics().BytesReceived).ToArray();
+    for (int i = 1; i <= steps; i++) {
+      while (sw.ElapsedMilliseconds < i * stepMs) Thread.Sleep(5);
+      long g = Interlocked.Read(ref got); var v = nic.Select(x => x.GetIPStatistics().BytesReceived).ToArray();
+      Console.WriteLine("{0,5} {1,6}  | {2}", sw.ElapsedMilliseconds, (g - p) / 1024, string.Join(" | ", v.Select((x, k) => ((x - q[k]) / 1024).ToString().PadLeft(7))));
+      p = g; q = v;
+    }
+    stop = true; Thread.Sleep(300);
+  }
+}
+"@
 $url = "https://static.rust-lang.org/dist/rust-1.88.0-x86_64-pc-windows-msvc.msi"
-$app = Start-Process target\release\smpm.exe -PassThru
-$dl = Start-Process curl.exe "-sL --limit-rate 2M -m 25 -o NUL -w `"curl says: %{size_download} bytes in %{time_total}s = %{speed_download} B/s\n`" $url" -PassThru -NoNewWindow -RedirectStandardOutput curl.txt
-Start-Sleep 2
-function Snap {
-  $o = [ordered]@{ t = [Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency }
-  foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) { if ($n.OperationalStatus -eq "Up") { $o[$n.Name] = $n.GetIPStatistics().BytesReceived } }
-  foreach ($r in Get-NetAdapterStatistics -IncludeHidden) { $o["stat:" + $r.Name] = $r.ReceivedBytes; $o["statUni:" + $r.Name] = $r.ReceivedUnicastBytes }
-  $o["netstat-e"] = [double]((netstat -e | Select-String '^Bytes') -split '\s+')[1]
-  $o
-}
-$a = Snap
-foreach ($k in 1..5) {
-  $c = (Get-Counter '\Network Interface(*)\Bytes Received/sec' -SampleInterval 1 -MaxSamples 2).CounterSamples | Where-Object CookedValue -gt 1000 | ForEach-Object { "$($_.InstanceName)=$([int]($_.CookedValue/1024))" }
-  Write-Host "perf KB/s: $c"
-}
-$b = Snap
-$dt = $b.t - $a.t
-foreach ($k in $b.Keys) { if ($k -ne "t" -and $a.Contains($k)) { $v = ($b[$k] - $a[$k]) / $dt / 1024; if ($v -gt 1) { Write-Host ("{0,-60} {1,8:N0} KB/s" -f $k, $v) } } }
-$dl.WaitForExit(); Get-Content curl.txt | Write-Host
-Stop-Process -Id $app.Id -Force
+"== capped 2048 KB/s, every 250 ms"; [D]::Run($url, 2048, 250, 32)
+"== capped 2048 KB/s, every 1000 ms"; [D]::Run($url, 2048, 1000, 10)
+"== uncapped, every 250 ms"; [D]::Run($url, 0, 250, 16)
