@@ -89,10 +89,6 @@ if ((Taskbar) -eq [IntPtr]::Zero) {
     exit 0
 }
 
-# Some capped traffic, so the preview shows a real speed. Fine if it fails.
-$url = "https://static.rust-lang.org/dist/rust-1.88.0-x86_64-pc-windows-msvc.msi"
-$download = Start-Process curl.exe "-sL --limit-rate 2M -m 60 -o NUL $url" -PassThru -NoNewWindow
-
 $app = Start-Process $Exe -PassThru
 try {
     Wait-Widget "first start"
@@ -111,5 +107,5 @@ try {
     $ink = Count-Ink $spot "after closing the app"
     if ($ink -ge 20) { throw "something is still drawn in the taskbar after closing the app" }
 } finally {
-    foreach ($p in $app, $download) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+    if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
 }

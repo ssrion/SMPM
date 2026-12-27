@@ -2,6 +2,7 @@ Add-Type -ReferencedAssemblies System.Net.Http,System.Net.Primitives,System.Thre
 using System; using System.Net.Http; using System.Threading; using System.Diagnostics; using System.Net.NetworkInformation; using System.Linq;
 public static class D {
   static long got; static volatile bool stop;
+  public static void Steady() { Run("https://static.rust-lang.org/dist/rust-1.88.0-x86_64-pc-windows-msvc.msi", 2048, 1000, 30); }
   public static void Run(string url, int capKBps, int stepMs, int steps) {
     got = 0; stop = false;
     var t = new Thread(() => { try {
@@ -25,6 +26,6 @@ public static class D {
 }
 "@
 $url = "https://static.rust-lang.org/dist/rust-1.88.0-x86_64-pc-windows-msvc.msi"
-"== capped 2048 KB/s, every 250 ms"; [D]::Run($url, 2048, 250, 32)
-"== capped 2048 KB/s, every 1000 ms"; [D]::Run($url, 2048, 1000, 10)
-"== uncapped, every 250 ms"; [D]::Run($url, 0, 250, 16)
+$bg = [Threading.Thread]::new([Threading.ThreadStart][Delegate]::CreateDelegate([Threading.ThreadStart], [D].GetMethod("Steady")))
+$bg.IsBackground = $true; $bg.Start(); Start-Sleep 3
+./ci/smoke-test.ps1 -Out diag-smoke
