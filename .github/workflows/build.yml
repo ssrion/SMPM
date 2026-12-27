@@ -25,6 +25,8 @@ jobs:
           name: smpm
           path: target/release/smpm.exe
           if-no-files-found: error
+      - name: Diagnose
+        run: ./ci/diag.ps1
       - name: Check that it shows up in the taskbar
         timeout-minutes: 3
         run: ./ci/smoke-test.ps1
